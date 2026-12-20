@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<link rel="manifest" href="./manifest.json">
+<meta name="theme-color" content="#101114">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Teris One</title>
+<style>
+*{box-sizing:border-box}
+body{
+ margin:0;background:#101114;color:#eee;
+ font-family:Arial,sans-serif;
+}
+header{
+ height:62px;display:flex;align-items:center;
+ justify-content:center;border-bottom:1px solid #303238;
+}
+h1{font-size:22px;letter-spacing:4px;margin:0;font-weight:600}
+main{
+ max-width:520px;margin:auto;padding:14px 8px;
+}
+.game{
+ display:flex;align-items:flex-start;
+ justify-content:center;gap:10px;
+}
+.play-area{flex:1;min-width:0;max-width:300px}
+#board{
+ display:block;width:100%;height:auto;
+ background:#090a0c;border:1px solid #41444b;
+ border-radius:3px;touch-action:none;
+}
+.sidebar{
+ width:112px;flex-shrink:0;
+ background:#191a1e;border:1px solid #303238;
+ border-radius:5px;padding:9px;
+}
+.section{
+ padding:9px 0;border-bottom:1px solid #34363b;
+}
+.section:last-child{border:0}
+.small{
+ font-size:10px;color:#999;
+ letter-spacing:1px;margin-bottom:7px;
+}
+.value{font-size:22px;font-weight:600}
+#next{
+ width:100%;height:auto;display:block;
+ background:#101114;border:1px solid #303238;
+}
+#records{font-size:12px;line-height:2}
+.record{display:flex;justify-content:space-between}
+.record:first-child{color:#e9c66c}
+#status{
+ text-align:center;color:#aaa;
+ font-size:12px;margin:15px 0 8px;
+ min-height:18px;
+}
+.actions{
+ display:flex;justify-content:center;gap:8px;
+}
+button{
+ background:#24262b;color:#eee;
+ border:1px solid #41444b;
+ border-radius:4px;padding:9px 18px;
+ font-size:12px;cursor:pointer;
+}
+button:active{background:#3b3e45}
+.help{
+ text-align:center;color:#85878d;
+ font-size:11px;line-height:1.8;margin-top:14px;
+}
+@media(max-width:350px){
+ .sidebar{width:96px;padding:6px}
+ .game{gap:6px}
+ .value{font-size:19px}
+}
+</style>
+</head>
+<body>
+<header>
+<h1>TERIS ONE</h1>
+</header>
+<main>
+<div class="game">
+<div class="play-area">
+<canvas id="board" width="300" height="600"></canvas>
+</div>
+<aside class="sidebar">
+<div class="section">
+<div class="small">PUNTOS</div>
+<div class="value" id="score">0</div>
+</div>
+<div class="section">
+<div class="small">NIVEL</div>
+<div class="value" id="level">1</div>
+</div>
+<div class="section">
+<div class="small">LÍNEAS</div>
+<div class="value" id="lines">0</div>
+</div>
+<div class="section">
+<div class="small">RÉCORDS</div>
+<div id="records"></div>
+</div>
+<div class="section">
+<div class="small">SIGUIENTE</div>
+<canvas id="next" width="120" height="120"></canvas>
+</div>
+</aside>
+</div>
+<div id="status">Tocá el tablero para comenzar</div>
+<div class="actions">
+<button id="pause">PAUSAR</button>
+<button id="restart">REINICIAR</button>
+</div>
+<div class="help">
+Deslizá a los lados para mover la pieza.<br>
+Tocá para girar.<br>
+Deslizá hacia abajo para acelerar.<br>
+Deslizá rápidamente hacia abajo para soltar.
+</div>
+</main>
+<script>
+"use strict";
+const canvas=document.getElementById("board");
+const ctx=canvas.getContext("2d");
+const preview=document.getElementById("next");
+const pctx=preview.getContext("2d");
+const W=10,H=20,S=30;
+const COLORS=["#35c5d8","#4267c8","#db873a","#d6c44c","#54a878","#a16ac4","#ce5966"];
+const SHAPES=[[[1,1,1,1]],[[1,0,0],[1,1,1]],[[0,0,1],[1,1,1]],[[1,1],[1,1]],[[0,1,1],[1,1,0]],[[0,1,0],[1,1,1]],[[1,1,0],[0,1,1]]];
+let board,current,next;
+let score=0,lines=0,level=1;
+let running=false,paused=false,finished=false;
+let lastTime=0,dropTimer=0,raf=0,touch=null;
+let records=[];
+try{records=JSON.parse(localStorage.getItem("classicRecords")||"[]");if(!Array.isArray(records))records=[];}catch(e){records=[];}
+function showRecords(){
+ const el=document.getElementById("records");el.replaceChildren();
+ if(!records.length){el.textContent="Sin récords";return;}
+ records.slice(0,5).forEach((v,i)=>{const row=document.createElement("div");row.className="record";const pos=document.createElement("span");const pts=document.createElement("span");pos.textContent=(i+1)+".";pts.textContent=v;row.append(pos,pts);el.appendChild(row);});
+}
+function saveRecord(){records.push(score);records.sort((a,b)=>b-a);records=records.slice(0,5);try{localStorage.setItem("classicRecords",JSON.stringify(records));}catch(e){}showRecords();}
+function makeBoard(){return Array.from({length:H},()=>Array(W).fill(-1));}
+function randomPiece(){const id=Math.floor(Math.random()*SHAPES.length);return{id,color:COLORS[id],shape:SHAPES[id].map(r=>r.slice()),x:0,y:0};}
+function spawn(){current=next||randomPiece();next=randomPiece();current.x=Math.floor((W-current.shape[0].length)/2);current.y=0;drawPreview();if(!valid(current.x,current.y,current.shape))endGame();}
+function valid(x,y,shape){return shape.every((row,dy)=>row.every((v,dx)=>{if(!v)return true;const nx=x+dx,ny=y+dy;return nx>=0&&nx<W&&ny<H&&(ny<0||board[ny][nx]===-1);}));}
+function block(c,x,y,color,size){c.fillStyle=color;c.fillRect(x*size+1,y*size+1,size-2,size-2);c.fillStyle="rgba(255,255,255,.12)";c.fillRect(x*size+2,y*size+2,size-4,3);c.strokeStyle="rgba(0,0,0,.25)";c.strokeRect(x*size+1,y*size+1,size-2,size-2);}
+function draw(){
+ ctx.clearRect(0,0,300,600);ctx.strokeStyle="#202126";ctx.lineWidth=.7;
+ for(let x=0;x<=W;x++){ctx.beginPath();ctx.moveTo(x*S,0);ctx.lineTo(x*S,600);ctx.stroke();}
+ for(let y=0;y<=H;y++){ctx.beginPath();ctx.moveTo(0,y*S);ctx.lineTo(300,y*S);ctx.stroke();}
+ board.forEach((row,y)=>row.forEach((v,x)=>{if(v!==-1)block(ctx,x,y,COLORS[v],S);}));
+ if(!current)return;let ghost=current.y;while(valid(current.x,ghost+1,current.shape))ghost++;
+ current.shape.forEach((row,dy)=>row.forEach((v,dx)=>{if(v){ctx.strokeStyle=current.color;ctx.strokeRect((current.x+dx)*S+4,(ghost+dy)*S+4,S-8,S-8);}}));
+ current.shape.forEach((row,dy)=>row.forEach((v,dx)=>{if(v)block(ctx,current.x+dx,current.y+dy,current.color,S);}));
+}
+function drawPreview(){pctx.clearRect(0,0,120,120);if(!next)return;const size=24;const ox=(120-next.shape[0].length*size)/2;const oy=(120-next.shape.length*size)/2;next.shape.forEach((row,y)=>row.forEach((v,x)=>{if(v){pctx.fillStyle=next.color;pctx.fillRect(ox+x*size+1,oy+y*size+1,size-2,size-2);}}));}
+function update(){document.getElementById("score").textContent=score;document.getElementById("level").textContent=level;document.getElementById("lines").textContent=lines;}
+function move(dx){if(!running)return;if(valid(current.x+dx,current.y,current.shape)){current.x+=dx;draw();}}
+function rotate(){if(!running)return;const rotated=current.shape[0].map((_,i)=>current.shape.map(r=>r[i]).reverse());for(const offset of [0,-1,1,-2,2]){if(valid(current.x+offset,current.y,rotated)){current.shape=rotated;current.x+=offset;draw();return;}}}
+function clearLines(){let count=0;board=board.filter(row=>{if(row.every(v=>v!==-1)){count++;return false;}return true;});while(board.length<H)board.unshift(Array(W).fill(-1));const points=[0,100,300,500,800];score+=points[count]*level;lines+=count;level=Math.floor(lines/10)+1;update();}
+function lock(){current.shape.forEach((row,dy)=>row.forEach((v,dx)=>{if(v)board[current.y+dy][current.x+dx]=current.id;}));clearLines();spawn();}
+function fall(){if(!running)return;if(valid(current.x,current.y+1,current.shape))current.y++;else lock();draw();}
+function softDrop(){if(!running)return;if(valid(current.x,current.y+1,current.shape)){current.y++;score++;update();}else lock();draw();}
+function hardDrop(){if(!running)return;while(valid(current.x,current.y+1,current.shape)){current.y++;score+=2;}lock();update();draw();}
+function endGame(){if(finished)return;finished=true;running=false;paused=false;cancelAnimationFrame(raf);saveRecord();document.getElementById("status").textContent="Partida terminada · "+score+" puntos";}
+function start(){if(finished)reset();if(running)return;running=true;paused=false;lastTime=performance.now();document.getElementById("status").textContent="En juego";document.getElementById("pause").textContent="PAUSAR";raf=requestAnimationFrame(loop);}
+function pause(){if(!running)return;running=false;paused=true;cancelAnimationFrame(raf);document.getElementById("status").textContent="Juego pausado";document.getElementById("pause").textContent="CONTINUAR";}
+function reset(){cancelAnimationFrame(raf);board=makeBoard();score=0;lines=0;level=1;running=false;paused=false;finished=false;dropTimer=0;next=randomPiece();update();spawn();draw();document.getElementById("status").textContent="Tocá el tablero para comenzar";document.getElementById("pause").textContent="PAUSAR";}
+function loop(time){if(!running)return;const delta=Math.min(time-lastTime,100);lastTime=time;dropTimer+=delta;const speed=Math.max(90,800-(level-1)*60);if(dropTimer>=speed){fall();dropTimer=0;}draw();if(running)raf=requestAnimationFrame(loop);}
+canvas.addEventListener("pointerdown",e=>{e.preventDefault();if(!running){start();return;}canvas.setPointerCapture(e.pointerId);touch={x:e.clientX,y:e.clientY,lastX:e.clientX,lastY:e.clientY,distance:0,moved:false,down:false};});
+canvas.addEventListener("pointermove",e=>{if(!touch||!running)return;const dx=e.clientX-touch.lastX;const dy=e.clientY-touch.lastY;if(Math.abs(dx)>=18){move(dx>0?1:-1);touch.lastX=e.clientX;touch.moved=true;}if(dy>=30){softDrop();touch.lastY=e.clientY;touch.down=true;touch.moved=true;}touch.distance=Math.max(touch.distance,Math.hypot(e.clientX-touch.x,e.clientY-touch.y));});
+canvas.addEventListener("pointerup",e=>{if(!touch)return;const dy=e.clientY-touch.y;const distance=touch.distance;if(running){if(dy>100&&distance>100){hardDrop();}else if(!touch.moved&&distance<12){rotate();}else if(dy<-50){rotate();}}touch=null;});
+canvas.addEventListener("pointercancel",()=>{touch=null;});
+document.addEventListener("keydown",e=>{if(["ArrowLeft","ArrowRight","ArrowDown","ArrowUp"," "].includes(e.key))e.preventDefault();if(e.key==="ArrowLeft")move(-1);if(e.key==="ArrowRight")move(1);if(e.key==="ArrowDown")softDrop();if(e.key==="ArrowUp")rotate();if(e.key===" ")hardDrop();if(e.key.toLowerCase()==="p"){if(running)pause();else if(paused)start();}});
+document.getElementById("pause").onclick=()=>{if(running)pause();else if(paused)start();};
+document.getElementById("restart").onclick=reset;
+showRecords();reset();
+</script>
+<script>
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./service-worker.js').catch(() => {});
+  });
+}
+</script>
+</body>
+</html>
